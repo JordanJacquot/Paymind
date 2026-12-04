@@ -422,7 +422,9 @@ impl Etat {
             let Some(d) = d.as_mut() else { return };
             if ici >= self.verification {
                 self.verification = ici + VERIFICATION;
-                if d.verifier_rappels(maintenant).avances > 0 {
+                // (une liste lue de sa copie de secours au démarrage : relue dès que son fichier est libre)
+                let relue = d.relire_abonnements();
+                if d.verifier_rappels(maintenant).avances > 0 || relue {
                     self.jour = maintenant.date();
                     let etat = crate::commandes::etat_page(VERSION, &[], &d.abonnements.liste, self.jour);
                     app.state::<Page>().changer(etat);
@@ -517,7 +519,14 @@ impl Etat {
                 page.ordre(json!({ "kit": "accueil", "ajoute": a.id }));
                 page.ordre(json!({ "kit": "message", "texte": crate::ajout::message_ajoute(&a), "bravo": true }));
             }
-            Err(r) => page.ordre(json!({ "kit": "message", "texte": r })),
+            Err(r) => {
+                // (la liste vient d'être relue : la page reçoit la vraie liste)
+                if r == crate::fiche::LISTE_RELUE {
+                    self.jour = jour;
+                    page.changer(crate::commandes::etat_page(VERSION, &[], &d.abonnements.liste, jour));
+                }
+                page.ordre(json!({ "kit": "message", "texte": r }));
+            }
         }
     }
 

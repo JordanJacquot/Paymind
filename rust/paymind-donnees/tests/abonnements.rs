@@ -110,8 +110,85 @@ fn aller_retour_et_copie_de_secours() {
     let bak = Abonnements::charger(&mut e.fichiers(), &e.0.join(format!("{FICHIER}.bak")));
     assert_eq!(bak.liste, exemple());
     assert_eq!(charger(&e).0.liste.len(), 1);
-    // (rien d'autre : ni fichier temporaire oublié, ni ligne au journal)
-    assert_eq!(e.noms(), vec!["abonnements.json", "abonnements.json.bak"]);
+    // (rien d'autre que la copie du jour : ni fichier temporaire oublié, ni ligne au journal)
+    assert_eq!(e.noms(), vec!["abonnements-2026-11-15.json", "abonnements.json", "abonnements.json.bak"]);
+}
+
+#[test]
+fn une_copie_par_jour_gardee_7_jours() {
+    let e = Essai::nouveau("copies");
+    // Des copies des jours d'avant : celles de 7 jours et plus sont effacées, les autres fichiers jamais
+    for n in ["abonnements-2026-11-07.json", "abonnements-2026-11-08.json", "abonnements-2026-11-09.json"] {
+        ecrire(&e.0.join(n), "{}");
+    }
+    ecrire(&e.0.join("abonnements-pas-une-date.json"), "{}");
+    let copie = e.0.join("abonnements-2026-11-15.json");
+    let (mut a, mut f) = charger(&e);
+    // Premier enregistrement, sans fichier avant : rien à copier
+    a.liste = exemple();
+    a.sauver(&mut f).unwrap();
+    assert!(!copie.exists());
+    // Premier changement du jour sur une liste enregistrée : la liste d'avant est gardée
+    a.liste.truncate(1);
+    a.sauver(&mut f).unwrap();
+    assert_eq!(Abonnements::charger(&mut e.fichiers(), &copie).liste, exemple());
+    // Les changements suivants du même jour ne la remplacent pas : la liste d'avant la fausse manœuvre reste
+    a.liste.clear();
+    a.sauver(&mut f).unwrap();
+    a.liste = exemple();
+    a.liste.pop();
+    a.sauver(&mut f).unwrap();
+    assert_eq!(Abonnements::charger(&mut e.fichiers(), &copie).liste, exemple());
+    assert_eq!(
+        e.noms(),
+        vec![
+            "abonnements-2026-11-09.json",
+            "abonnements-2026-11-15.json",
+            "abonnements-pas-une-date.json",
+            "abonnements.json",
+            "abonnements.json.bak",
+            "journal.txt"
+        ]
+    );
+    let journal = e.journal();
+    assert!(journal.contains("Copie de plus de 7 jours effacée : abonnements-2026-11-07.json"), "{journal}");
+    assert!(journal.contains("Copie de plus de 7 jours effacée : abonnements-2026-11-08.json"), "{journal}");
+}
+
+/// abonnements.json gardé ouvert par un autre programme pendant le chargement (antivirus, OneDrive au démarrage de
+/// Windows) : la liste vient de la copie de secours, un peu ancienne, et rien n'est enregistré ; dès qu'il est libre,
+/// la vraie liste est relue et l'enregistrement remarche.
+#[cfg(windows)]
+#[test]
+fn fichier_pris_au_chargement_relu_des_qu_il_est_libre() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let e = Essai::nouveau("pris");
+    let (mut a, mut f) = charger(&e);
+    a.liste = exemple();
+    a.liste.truncate(1);
+    a.sauver(&mut f).unwrap();
+    a.liste = exemple();
+    a.sauver(&mut f).unwrap(); // (le fichier a 2 abonnements, sa copie de secours 1)
+    // Gardé ouvert sans partage pendant le chargement
+    let garde = std::fs::OpenOptions::new().read(true).share_mode(0).open(e.fichier()).unwrap();
+    let (mut a, mut f) = charger(&e);
+    assert_eq!(a.liste.len(), 1);
+    assert!(f.est_pris(&e.fichier()));
+    // Toujours pris : rien ne change, rien n'est enregistré
+    assert!(!a.relire(&mut f));
+    assert_eq!(a.liste.len(), 1);
+    assert!(a.sauver(&mut f).is_err());
+    drop(garde);
+    // Libre : la vraie liste est relue, une seule fois
+    assert!(a.relire(&mut f));
+    assert_eq!(a.liste, exemple());
+    assert!(!f.est_pris(&e.fichier()));
+    assert!(!a.relire(&mut f));
+    // et l'enregistrement remarche
+    a.liste.truncate(1);
+    a.sauver(&mut f).unwrap();
+    assert_eq!(charger(&e).0.liste.len(), 1);
+    assert!(e.journal().contains("abonnements.json de nouveau libre : la liste est relue"));
 }
 
 #[test]

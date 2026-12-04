@@ -117,6 +117,10 @@ fn la_veille_a_9_h() {
     assert_eq!(titre, "Netflix demain : 13,49\u{a0}€");
     assert_eq!(texte, "Paiement prévu le mardi 17 novembre.");
     assert!(id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "{id}");
+    // Le journal garde le numéro de la bulle et sa cible, ni le nom ni le prix
+    let journal = e.journal();
+    assert!(journal.contains(&format!("Bulle envoyée ({id}) : fiche:a1")), "{journal}");
+    assert!(!journal.contains("Netflix") && !journal.contains("13,49"), "{journal}");
     // Un clic sur la bulle : la fiche de Netflix ; afficher.demande toujours supprimé
     e.cliquer(&format!("notif:{id}"));
     assert_eq!(dn.demande_affichage(), Demande::Ouvrir(Cible::Fiche("a1".into())));

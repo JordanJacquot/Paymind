@@ -321,7 +321,8 @@ impl Rappels {
         self.envoi = Some(s);
         match ecrire_a_cote(&notif, &b.notification()) {
             Ok(()) => {
-                fichiers.journal.ecrire(&format!("Bulle envoyée ({}) : {} | {}", b.id, b.titre, b.texte));
+                // (ni le titre ni le texte : ils contiennent le nom et le prix de l'abonnement)
+                fichiers.journal.ecrire(&format!("Bulle envoyée ({}) : {}", b.id, b.cible.code()));
                 Some(b)
             }
             Err(e) => {

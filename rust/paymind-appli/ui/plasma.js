@@ -362,11 +362,15 @@ function demarrer() {
   }
 
   // ---------------------------------------------------------------- la boucle : rien quand l'appli est cachée ou en pause
-  // 60 images par seconde au plus, quel que soit l'écran (un écran 144 Hz en demanderait 144) : entre deux images,
-  // la page attend sans rien demander (une minuterie jusqu'à l'heure de l'image suivante, puis requestAnimationFrame
-  // pour rester calée sur l'écran). Les heures prévues avancent d'un pas fixe : 60 images par seconde en moyenne, même
-  // quand l'écran ne tombe pas juste. Le temps des animations vient de l'horloge : leur vitesse ne change pas.
-  const PAS_IMAGE = 1000 / 60;
+  // 30 images par seconde au plus, quel que soit l'écran (un écran 144 Hz en demanderait 144) : assez pour des anneaux
+  // qui tournent doucement, et deux fois moins de travail pour le PC qu'à 60 (la page « Bientôt » prenait près d'un
+  // demi-cœur). Entre deux images, la page attend sans rien demander (une minuterie jusqu'à l'heure de l'image
+  // suivante, puis requestAnimationFrame pour rester calée sur l'écran). Les heures prévues avancent d'un pas fixe :
+  // 30 images par seconde en moyenne, même quand l'écran ne tombe pas juste. Le temps des animations vient de
+  // l'horloge, et les glissements comptent le temps écoulé en images à 60 par seconde (images60) : leur vitesse ne
+  // change pas.
+  const PAS_IMAGE = 1000 / 30;
+  const IMAGE_60 = 1000 / 60;
   let enPause = false, boucle = 0, attente = 0, prochaine = 0, derniere = 0;
   const t0 = performance.now();
   function image() {
@@ -379,7 +383,7 @@ function demarrer() {
     if (d > 1) attente = setTimeout(() => { attente = 0; if (!document.hidden && !enPause) boucle = requestAnimationFrame(image); }, d);
     else boucle = requestAnimationFrame(image);
     // (au départ, ou après une pause de plus d'un dixième de seconde : une seule image, rien ne saute)
-    images60 = derniere && maintenant - derniere < 100 ? (maintenant - derniere) / PAS_IMAGE : 1; derniere = maintenant;
+    images60 = derniere && maintenant - derniere < 100 ? (maintenant - derniere) / IMAGE_60 : 1; derniere = maintenant;
     const t = (maintenant - t0) / 1000;
     if (document.getElementById('accueil3d')) { acc ??= creerAccueil(); acc.image(t); }
     if (document.querySelector('#ecran .reseau3d')) { sol ??= creerSolaire(); sol.image(t); }

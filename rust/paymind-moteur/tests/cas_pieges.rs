@@ -42,10 +42,32 @@ fn trois_abonnements_a_9_99_par_mois() {
 fn un_abonnement_a_52_euros_par_semaine() {
     let l = vec![ab("a1", "Panier", 5200, Rythme::Semaine, d(2026, 11, 16))];
     let b = bilan(&l, auj());
-    assert_eq!(b.par_an, 270_400); // 52 × 52 €
-    assert_eq!(b.par_mois, 22_533); // 2704 € / 12 = 225,333...
-    assert_eq!(euros(b.par_an), "2\u{a0}704,00\u{a0}€");
-    assert_eq!(euros(b.par_mois), "225,33\u{a0}€");
+    // Une année compte 365,25 / 7 semaines (un peu plus de 52) : 52 € × 1461 / 28 = 2 713,2857... €
+    assert_eq!(b.par_an, 271_329);
+    assert_eq!(b.par_mois, 22_611); // 2 713,2857... € / 12 = 226,107...
+    assert_eq!(euros(b.par_an), "2\u{a0}713,29\u{a0}€");
+    assert_eq!(euros(b.par_mois), "226,11\u{a0}€");
+    // 10 € par semaine : 521,79 € par an et 43,48 € par mois (et non 520,00 € et 43,33 €)
+    let a = ab("a1", "Panier", 1000, Rythme::Semaine, d(2026, 11, 16));
+    assert_eq!((a.par_an(), a.par_mois()), (52_179, 4348));
+    let b = bilan(&[a], auj());
+    assert_eq!((b.par_an, b.par_mois), (52_179, 4348));
+}
+
+#[test]
+fn par_semaine_un_seul_arrondi_a_la_fin() {
+    // 1 centime par semaine fait 52,18 centimes par an : arrondi un par un, trois feraient 156 centimes ; le total
+    // exact fait 156,54 centimes, soit 157, et 13,04 centimes par mois, soit 13.
+    let l: Vec<_> = (1..=3).map(|i| ab(&format!("a{i}"), "Petit", 1, Rythme::Semaine, d(2026, 11, 16))).collect();
+    assert_eq!(l[0].par_an(), 52);
+    let b = bilan(&l, auj());
+    assert_eq!((b.par_an, b.par_mois), (157, 13));
+    assert_eq!((b.categories[0].par_an, b.categories[0].par_mois), (157, 13));
+    // Mélangé aux autres rythmes : 12 € par an et 1 € par semaine, 12 + 52,1786 = 64,1786 € par an
+    let l =
+        vec![ab("a1", "An", 1200, Rythme::An, d(2027, 1, 1)), ab("a2", "Sem", 100, Rythme::Semaine, d(2026, 11, 16))];
+    let b = bilan(&l, auj());
+    assert_eq!((b.par_an, b.par_mois), (6418, 535));
 }
 
 #[test]

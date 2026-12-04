@@ -23,7 +23,7 @@
 use paymind_moteur::abonnement::NOM_MAX;
 use paymind_moteur::textes::{dans, date_courte, date_fiche, date_longue, euros, euros_court, nombre_abonnements};
 use paymind_moteur::{
-    Abonnement, BIENTOT_JOURS, Date, Rappel, Rythme, Statut, bilan, par_mois, prochaine_echeance, renouveler,
+    Abonnement, BIENTOT_JOURS, Date, Rappel, Rythme, Statut, bilan, mois_depuis_parts, prochaine_echeance, renouveler,
 };
 use std::sync::OnceLock;
 
@@ -184,7 +184,7 @@ fn fiche(a: &Abonnement, statut: Statut, aujourdhui: Date) -> Value {
         "prix": euros_court(a.prix),
         "prix_saisie": prix_saisie(a.prix),
         "rythme": a.rythme.code(),
-        "mois": euros(par_mois(a.par_an())),
+        "mois": euros(a.par_mois()),
         "an": euros(a.par_an()),
         "titre_date": titre_date,
         "date": date,
@@ -343,12 +343,12 @@ pub fn portefeuille(liste: &[Abonnement], aujourdhui: Date) -> Value {
             if cartes.is_empty() {
                 return None;
             }
-            let par_an: u64 = liste
+            let parts: u64 = liste
                 .iter()
                 .filter(|a| categorie(&a.categorie).id == c.id && a.statut(aujourdhui) == Statut::Actif)
-                .map(Abonnement::par_an)
+                .map(Abonnement::parts_par_an)
                 .sum();
-            let total = if par_an > 0 { format!("{} par mois", euros(par_mois(par_an))) } else { String::new() };
+            let total = if parts > 0 { format!("{} par mois", euros(mois_depuis_parts(parts))) } else { String::new() };
             Some(json!({ "id": c.id, "nom": c.nom, "total": total, "cartes": cartes }))
         })
         .collect();

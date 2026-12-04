@@ -57,6 +57,7 @@ pub const REFUS: &str = "Changement refusé.";
 pub const ERREUR_PRIX: &str = "Écris un prix entre 0,01\u{a0}€ et 999\u{a0}999,99\u{a0}€, par exemple 12,50.";
 pub const ABSENT: &str = "Cet abonnement n'est plus dans ta liste.";
 pub const PAS_ENREGISTRE: &str = "Paymind n'a pas pu enregistrer ta liste. Réessaie dans un moment.";
+pub const LISTE_RELUE: &str = "Ta liste vient d'être relue. Refais ton changement.";
 pub const LISTE_PLUS_RECENTE: &str =
     "Ta liste a été enregistrée par une version plus récente de Paymind : elle ne peut pas être changée ici.";
 
@@ -187,7 +188,8 @@ fn message(c: &Changement, a: &Abonnement, aujourdhui: Date) -> Option<String> {
     })
 }
 
-/// La ligne du journal d'un changement fait (sans le prix ni la note : seulement ce qui a changé).
+/// La ligne du journal d'un changement fait (l'identifiant et le modèle de la liste toute prête, sans le nom, le prix
+/// ni la note : seulement ce qui a changé).
 fn ligne_journal(c: &Changement, a: &Abonnement) -> String {
     let quoi = match c {
         Changement::Prix(_) => "prix".to_string(),
@@ -201,13 +203,18 @@ fn ligne_journal(c: &Changement, a: &Abonnement) -> String {
         Changement::Renouvele => format!("renouvelé, prochain paiement le {}", a.date.iso()),
         Changement::Supprimer => "supprimé".to_string(),
     };
-    format!("Fiche de {} ({}) : {quoi}", a.nom, a.id)
+    format!("Fiche de {} ({}) : {quoi}", a.id, a.catalogue.as_deref().unwrap_or("à moi"))
 }
 
 /// Fait le geste sur la liste, l'enregistre (abonnements.json, l'ancienne version dans « .bak »), puis met à jour la
 /// carte de Mindset (etat.json). Refusé ou pas enregistré : la liste revient comme avant, et le refus est un texte
-/// simple pour la bulle de l'écran.
+/// simple pour la bulle de l'écran. Une liste lue de sa copie de secours (abonnements.json gardé par un autre
+/// programme au démarrage) est d'abord relue s'il est libre : le geste est alors refusé, pour être refait sur la
+/// vraie liste.
 pub fn appliquer(d: &mut Donnees, g: &Geste, aujourdhui: Date) -> Result<Fait, String> {
+    if d.relire_abonnements() {
+        return Err(LISTE_RELUE.into());
+    }
     if d.abonnements.plus_recente() {
         return Err(LISTE_PLUS_RECENTE.into());
     }
@@ -334,6 +341,38 @@ mod tests {
         bilan(&dn.abonnements.liste, auj()).par_mois
     }
 
+    /// abonnements.json gardé ouvert par un autre programme au démarrage : la liste vient de la copie de secours. Dès
+    /// qu'il est libre, le geste suivant relit la vraie liste et demande de le refaire ; refait, il est enregistré.
+    #[cfg(windows)]
+    #[test]
+    fn liste_prise_au_demarrage_relue_au_geste_suivant() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let e = Essai::new("pris");
+        let mut dn = preparer(&e);
+        dn.abonnements.liste.truncate(3);
+        dn.abonnements.sauver(&mut dn.fichiers).unwrap(); // (le fichier a 3 abonnements, sa copie de secours 4)
+        let garde = std::fs::OpenOptions::new().read(true).share_mode(0).open(e.0.join("abonnements.json")).unwrap();
+        let mut dn = e.donnees();
+        assert_eq!(dn.abonnements.liste.len(), 4);
+        // Toujours pris : refusé, comme avant
+        assert_eq!(faire(&mut dn, PAUSE, json!({ "id": "a1", "oui": true })).err().as_deref(), Some(PAS_ENREGISTRE));
+        drop(garde);
+        // Libre : la vraie liste est relue, le geste est à refaire
+        assert_eq!(faire(&mut dn, PAUSE, json!({ "id": "a1", "oui": true })).err().as_deref(), Some(LISTE_RELUE));
+        assert_eq!(dn.abonnements.liste.len(), 3);
+        faire(&mut dn, PAUSE, json!({ "id": "a1", "oui": true })).unwrap();
+        assert!(e.donnees().abonnements.liste[0].pause);
+        // L'ajout fait de même
+        let garde = std::fs::OpenOptions::new().read(true).share_mode(0).open(e.0.join("abonnements.json")).unwrap();
+        let mut dn = e.donnees();
+        drop(garde);
+        let ajout = crate::ajout::lire(crate::ajout::ACTION_LISTE, &json!("netflix")).unwrap();
+        assert_eq!(crate::ajout::ajouter(&mut dn, &ajout, auj()).err().as_deref(), Some(LISTE_RELUE));
+        let a = crate::ajout::ajouter(&mut dn, &ajout, auj()).unwrap();
+        assert_eq!(e.donnees().abonnements.liste.len(), 4);
+        assert_eq!(a.id, "a4");
+    }
+
     #[test]
     fn modifier_le_prix_change_le_total() {
         let e = Essai::new("prix");
@@ -349,7 +388,9 @@ mod tests {
         assert_eq!(e.donnees().abonnements.liste[0].prix, 1599);
         assert!(e.lire("etat.json").contains("40,44\u{a0}€ par mois"), "{}", e.lire("etat.json"));
         assert!(e.lire("abonnements.json.bak").contains("1349"));
-        assert!(e.lire("journal.txt").contains("Fiche de Netflix (a1) : prix"));
+        let journal = e.lire("journal.txt");
+        assert!(journal.contains("Fiche de a1 (netflix) : prix"), "{journal}");
+        assert!(!journal.contains("Netflix") && !journal.contains("15,99"), "{journal}");
         // Le point, les espaces et l'euro passent ; le plus haut prix aussi
         faire(&mut dn, PRIX, json!({ "id": "a1", "prix": " 9.5 € " })).unwrap();
         assert_eq!(dn.abonnements.liste[0].prix, 950);

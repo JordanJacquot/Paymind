@@ -12,6 +12,10 @@ pub const NOM_MAX: usize = 80;
 /// La longueur la plus grande d'une note (en caractères).
 pub const NOTE_MAX: usize = 2000;
 
+/// Les comptes par an se font en parts de centime : un centime fait 28 parts, pour qu'une année de 365,25 jours
+/// compte exactement 1461 / 28 semaines. Seul le montant affiché est arrondi, une seule fois, à la fin.
+pub const PARTS_PAR_AN: u64 = 28;
+
 /// Le rythme des paiements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Rythme {
@@ -24,13 +28,14 @@ pub enum Rythme {
 impl Rythme {
     pub const TOUS: [Rythme; 4] = [Rythme::Semaine, Rythme::Mois, Rythme::Trimestre, Rythme::An];
 
-    /// Le nombre de paiements dans une année : 52 semaines, 12 mois, 4 trimestres, 1 an.
-    pub fn par_an(self) -> u64 {
+    /// Le nombre de paiements dans une année, compté en parts ([`PARTS_PAR_AN`] parts pour un paiement par an) :
+    /// 365,25 / 7 semaines (1461 / 28, soit un peu plus de 52), 12 mois, 4 trimestres, 1 an.
+    pub fn parts_par_an(self) -> u64 {
         match self {
-            Rythme::Semaine => 52,
-            Rythme::Mois => 12,
-            Rythme::Trimestre => 4,
-            Rythme::An => 1,
+            Rythme::Semaine => 1461,
+            Rythme::Mois => 12 * PARTS_PAR_AN,
+            Rythme::Trimestre => 4 * PARTS_PAR_AN,
+            Rythme::An => PARTS_PAR_AN,
         }
     }
 
@@ -212,9 +217,19 @@ impl Abonnement {
         }
     }
 
-    /// Ce qu'il coûte par an, en centimes (exact : aucun arrondi).
+    /// Ce qu'il coûte par an, en parts de centime (exact : aucun arrondi, voir [`PARTS_PAR_AN`]).
+    pub fn parts_par_an(&self) -> u64 {
+        self.prix * self.rythme.parts_par_an()
+    }
+
+    /// Ce qu'il coûte par an, en centimes (arrondi au centime le plus proche).
     pub fn par_an(&self) -> u64 {
-        self.prix * self.rythme.par_an()
+        an_depuis_parts(self.parts_par_an())
+    }
+
+    /// Ce qu'il coûte par mois, en centimes (le coût par an divisé par 12, arrondi une seule fois).
+    pub fn par_mois(&self) -> u64 {
+        mois_depuis_parts(self.parts_par_an())
     }
 
     /// La date du prochain paiement choisie dans la fiche : elle devient la date gardée, et son jour devient le jour
@@ -242,16 +257,23 @@ pub fn id_libre(liste: &[Abonnement]) -> String {
     format!("a{}", max.map_or(1, |m| m + 1))
 }
 
-/// Le total par an d'une liste, en centimes, sans arrondi (les abonnements qui ne sont pas actifs ce jour-là ne
-/// comptent pas).
-pub fn total_par_an(liste: &[Abonnement], aujourdhui: Date) -> u64 {
-    liste.iter().filter(|a| a.statut(aujourdhui) == Statut::Actif).map(Abonnement::par_an).sum()
+/// Le total par an d'une liste, en parts de centime, sans arrondi (les abonnements qui ne sont pas actifs ce jour-là
+/// ne comptent pas).
+pub fn total_parts_par_an(liste: &[Abonnement], aujourdhui: Date) -> u64 {
+    liste.iter().filter(|a| a.statut(aujourdhui) == Statut::Actif).map(Abonnement::parts_par_an).sum()
 }
 
-/// Le total par mois à partir du total par an : divisé par 12 et arrondi au centime le plus proche seulement à la fin
-/// (un demi-centime est arrondi vers le haut).
-pub fn par_mois(par_an: u64) -> u64 {
-    (par_an + 6) / 12
+/// Un total par an en centimes, à partir de ses parts : arrondi au centime le plus proche seulement à la fin (un
+/// demi-centime est arrondi vers le haut).
+pub fn an_depuis_parts(parts: u64) -> u64 {
+    (parts + PARTS_PAR_AN / 2) / PARTS_PAR_AN
+}
+
+/// Un total par mois en centimes, à partir des parts du total par an : divisé par 12 et arrondi au centime le plus
+/// proche seulement à la fin (un demi-centime est arrondi vers le haut).
+pub fn mois_depuis_parts(parts: u64) -> u64 {
+    let d = 12 * PARTS_PAR_AN;
+    (parts + d / 2) / d
 }
 
 #[cfg(test)]
@@ -304,9 +326,14 @@ mod tests {
 
     #[test]
     fn arrondi_seulement_a_la_fin() {
-        assert_eq!(par_mois(35_964), 2997);
-        assert_eq!(par_mois(6), 1); // 0,5 centime : vers le haut
-        assert_eq!(par_mois(5), 0);
-        assert_eq!(par_mois(270_400), 22_533);
+        let p = PARTS_PAR_AN;
+        assert_eq!(mois_depuis_parts(35_964 * p), 2997);
+        assert_eq!(mois_depuis_parts(6 * p), 1); // 0,5 centime : vers le haut
+        assert_eq!(mois_depuis_parts(5 * p), 0);
+        assert_eq!(an_depuis_parts(14), 1); // 0,5 centime : vers le haut
+        assert_eq!(an_depuis_parts(13), 0);
+        // une semaine : 1461 / 28 paiements par an
+        assert_eq!(Rythme::Semaine.parts_par_an(), 1461);
+        assert_eq!(mois_depuis_parts(5200 * 1461), 22_611);
     }
 }

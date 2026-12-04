@@ -4,13 +4,14 @@
 //! Il se calcule sur la liste telle qu'elle est gardée : les dates passées des abonnements à renouvellement
 //! automatique sont avancées ici, sans changer la liste (la liste elle-même avance avec [`crate::verifier`]).
 //!
-//! Les totaux sont exacts en centimes par an (prix × 52, 12, 4 ou 1) ; le total par mois est le total par an divisé
-//! par 12, arrondi une seule fois à la fin (jamais abonnement par abonnement : le total ne dérive pas). Seuls les
-//! abonnements actifs comptent (ni en pause, ni à renouveler).
+//! Les totaux sont comptés exactement par an, en parts de centime (prix × 365,25 / 7, 12, 4 ou 1, voir
+//! [`crate::abonnement::PARTS_PAR_AN`]) ; le total par an et le total par mois (divisé par 12) sont arrondis une
+//! seule fois à la fin (jamais abonnement par abonnement : le total ne dérive pas). Seuls les abonnements actifs
+//! comptent (ni en pause, ni à renouveler).
 
 use std::cmp::Reverse;
 
-use crate::abonnement::{Abonnement, Statut, par_mois};
+use crate::abonnement::{Abonnement, Statut, an_depuis_parts, mois_depuis_parts};
 use crate::date::Date;
 use crate::echeances::{paiements_entre, prochaine_echeance};
 
@@ -24,7 +25,7 @@ pub const BIENTOT_JOURS: i64 = 30;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TotalCategorie {
     pub categorie: String,
-    /// En centimes, exact.
+    /// En centimes, arrondi une seule fois à la fin (exact sans abonnement par semaine).
     pub par_an: u64,
     /// En centimes, arrondi à la fin (pour l'affichage de la catégorie seulement).
     pub par_mois: u64,
@@ -48,9 +49,9 @@ pub struct Paiement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bilan {
     pub aujourdhui: Date,
-    /// En centimes, exact.
+    /// En centimes, arrondi une seule fois à la fin (exact sans abonnement par semaine).
     pub par_an: u64,
-    /// En centimes : le total par an divisé par 12, arrondi à la fin.
+    /// En centimes : le total par an exact divisé par 12, arrondi une seule fois à la fin.
     pub par_mois: u64,
     /// Les catégories qui ont au moins un abonnement actif, de la plus chère à la moins chère (à égalité, dans l'ordre
     /// des noms).
@@ -86,6 +87,9 @@ pub fn bilan(liste: &[Abonnement], aujourdhui: Date) -> Bilan {
         prochain: None,
     };
     let fin = aujourdhui.plus_jours(BIENTOT_JOURS).unwrap_or(aujourdhui);
+    // (les totaux exacts, en parts de centime : le total, puis chaque catégorie dans l'ordre de b.categories)
+    let mut parts = 0u64;
+    let mut parts_categories: Vec<u64> = Vec::new();
     for a in liste {
         match a.statut(aujourdhui) {
             Statut::EnPause => {
@@ -98,15 +102,16 @@ pub fn bilan(liste: &[Abonnement], aujourdhui: Date) -> Bilan {
             }
             Statut::Actif => b.actifs += 1,
         }
-        let an = a.par_an();
-        b.par_an += an;
-        match b.categories.iter_mut().find(|c| c.categorie == a.categorie) {
-            Some(c) => {
-                c.par_an += an;
-                c.nombre += 1;
+        let an = a.parts_par_an();
+        parts += an;
+        match b.categories.iter().position(|c| c.categorie == a.categorie) {
+            Some(i) => {
+                parts_categories[i] += an;
+                b.categories[i].nombre += 1;
             }
             None => {
-                b.categories.push(TotalCategorie { categorie: a.categorie.clone(), par_an: an, par_mois: 0, nombre: 1 })
+                parts_categories.push(an);
+                b.categories.push(TotalCategorie { categorie: a.categorie.clone(), par_an: 0, par_mois: 0, nombre: 1 })
             }
         }
         let mut dates = paiements_entre(a, aujourdhui, fin);
@@ -124,9 +129,11 @@ pub fn bilan(liste: &[Abonnement], aujourdhui: Date) -> Bilan {
             }
         }
     }
-    b.par_mois = par_mois(b.par_an);
-    for c in &mut b.categories {
-        c.par_mois = par_mois(c.par_an);
+    b.par_an = an_depuis_parts(parts);
+    b.par_mois = mois_depuis_parts(parts);
+    for (c, p) in b.categories.iter_mut().zip(parts_categories) {
+        c.par_an = an_depuis_parts(p);
+        c.par_mois = mois_depuis_parts(p);
     }
     b.categories.sort_by(|x, y| (Reverse(x.par_an), &x.categorie).cmp(&(Reverse(y.par_an), &y.categorie)));
     b.bientot.sort_by(|x, y| (x.date, &x.nom, &x.id).cmp(&(y.date, &y.nom, &y.id)));

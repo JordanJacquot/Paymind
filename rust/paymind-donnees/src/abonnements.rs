@@ -14,6 +14,10 @@
 //! Rien ne se perd :
 //! - écriture : à côté puis remplacé d'un coup, l'ancienne version gardée dans « abonnements.json.bak » ([`Fichiers`],
 //!   `json_sur`) ;
+//! - une copie par jour : au premier enregistrement du jour, la liste d'avant est gardée dans
+//!   « abonnements-<date>.json », effacée au bout de 7 jours ;
+//! - un fichier gardé ouvert par un autre programme au démarrage : la liste est lue de sa copie de secours, puis
+//!   relue depuis lui dès qu'il est libre ([`Abonnements::relire`]) ;
 //! - un fichier abîmé (vide, coupé, pas du JSON) est mis de côté (« .abime-<date> », jamais effacé) et la copie
 //!   « .bak » est reprise ; de même pour un JSON qui n'est pas une liste d'abonnements (sans « format » ni
 //!   « abonnements ») ;
@@ -39,6 +43,8 @@ pub const FICHIER: &str = "abonnements.json";
 pub const FORMAT: u64 = 1;
 /// Pourquoi la liste est en lecture seule quand elle vient d'une version plus récente de Paymind.
 pub const PLUS_RECENTE: &str = "la liste vient d'une version plus récente de Paymind";
+/// Combien de jours une copie du jour est gardée (`abonnements-<date>.json`).
+pub const COPIES_JOURS: i64 = 7;
 
 /// Un abonnement en JSON.
 pub fn abonnement_json(a: &Abonnement) -> Value {
@@ -193,6 +199,11 @@ fn nom(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// Le nom d'un fichier sans son extension (« abonnements »).
+fn radical(p: &Path) -> String {
+    p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 /// La liste des abonnements et son fichier.
 #[derive(Debug, Clone)]
 pub struct Abonnements {
@@ -288,11 +299,75 @@ impl Abonnements {
         a
     }
 
-    /// Enregistre la liste (à côté puis remplacé d'un coup ; l'ancienne version reste dans « .bak »). Refusé en
-    /// lecture seule, ou si un autre programme garde le fichier ouvert.
+    /// Une liste lue de sa copie de secours parce qu'un autre programme gardait le fichier ouvert (antivirus, OneDrive
+    /// au démarrage de Windows) : dès que le fichier est libre, la liste est relue depuis lui (sinon rien ne pourrait
+    /// plus être enregistré jusqu'au prochain lancement). Vrai si la liste vient d'être relue ; toujours pris, rien ne
+    /// change (un seul essai, sans attendre ni rien noter au journal).
+    pub fn relire(&mut self, fichiers: &mut Fichiers) -> bool {
+        if !fichiers.est_pris(&self.fichier) {
+            return false;
+        }
+        match std::fs::File::open(&self.fichier) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return false,
+            _ => {}
+        }
+        let fichier = self.fichier.clone();
+        let relue = Abonnements::charger(fichiers, &fichier);
+        if fichiers.est_pris(&fichier) {
+            return false;
+        }
+        fichiers.journal.ecrire(&format!("{FICHIER} de nouveau libre : la liste est relue"));
+        *self = relue;
+        true
+    }
+
+    /// La copie du jour : `abonnements-<date>.json`, à côté du fichier.
+    fn copie_du_jour(&self, jour: Date) -> PathBuf {
+        let nom = format!("{}-{}.json", radical(&self.fichier), jour.iso());
+        self.fichier.with_file_name(nom)
+    }
+
+    /// Au premier enregistrement du jour, la liste d'avant est gardée dans `abonnements-<date>.json` (une copie par
+    /// jour), et les copies de plus de 7 jours sont effacées. Une fausse manœuvre se rattrape ainsi pendant une semaine,
+    /// même après d'autres changements (la copie « .bak » ne garde que la version précédente). Un échec est seulement
+    /// noté au journal : l'enregistrement se fait quand même.
+    fn garder_copie_du_jour(&self, fichiers: &Fichiers) {
+        let jour = fichiers.journal.maintenant().date();
+        let copie = self.copie_du_jour(jour);
+        if copie.exists() || !self.fichier.is_file() {
+            return;
+        }
+        if let Err(e) = std::fs::copy(&self.fichier, &copie) {
+            fichiers.journal.ecrire(&format!("Copie du jour pas faite ({}) : {e}", nom(&copie)));
+            return;
+        }
+        let Some(dossier) = self.fichier.parent() else { return };
+        let Ok(entrees) = std::fs::read_dir(dossier) else { return };
+        let debut = format!("{}-", radical(&self.fichier));
+        for e in entrees.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let Some(date) = n.strip_prefix(&debut).and_then(|r| r.strip_suffix(".json")).and_then(Date::lire_iso)
+            else {
+                continue;
+            };
+            if date.jours_jusqua(jour) >= COPIES_JOURS {
+                match std::fs::remove_file(e.path()) {
+                    Ok(()) => fichiers.journal.ecrire(&format!("Copie de plus de {COPIES_JOURS} jours effacée : {n}")),
+                    Err(err) => fichiers.journal.ecrire(&format!("Copie {n} pas effacée : {err}")),
+                }
+            }
+        }
+    }
+
+    /// Enregistre la liste (à côté puis remplacé d'un coup ; l'ancienne version reste dans « .bak », et la liste d'avant
+    /// le premier changement du jour dans la copie du jour). Refusé en lecture seule, ou si un autre programme garde le
+    /// fichier ouvert.
     pub fn sauver(&mut self, fichiers: &mut Fichiers) -> Result<(), String> {
         if let Some(r) = &self.lecture_seule {
             return Err(format!("{FICHIER} n'est pas enregistré : {r}"));
+        }
+        if !fichiers.est_pris(&self.fichier) {
+            self.garder_copie_du_jour(fichiers);
         }
         let r = fichiers.sauver(&self.fichier, &liste_json(&self.liste));
         if let Err(e) = &r {

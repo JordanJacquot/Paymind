@@ -16,7 +16,10 @@ pub mod echeances;
 pub mod rappels;
 pub mod textes;
 
-pub use abonnement::{Abonnement, PRIX_MAX, Rappel, Rythme, Statut, id_libre, par_mois, total_par_an};
+pub use abonnement::{
+    Abonnement, PARTS_PAR_AN, PRIX_MAX, Rappel, Rythme, Statut, an_depuis_parts, id_libre, mois_depuis_parts,
+    total_parts_par_an,
+};
 pub use bilan::{BIENTOT_JOURS, Bilan, Paiement, TotalCategorie, bilan};
 pub use date::{Date, Instant};
 pub use echeances::{avancer, avancer_tout, paiements_entre, prochaine_echeance, renouveler};

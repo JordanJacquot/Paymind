@@ -73,6 +73,17 @@ impl Donnees {
         self.etat.ecrire(&mut self.fichiers, &carte);
     }
 
+    /// La liste des abonnements lue de sa copie de secours (abonnements.json gardé par un autre programme au
+    /// démarrage) est relue dès que le fichier est libre, et la carte de Mindset réécrite. Vrai si elle vient d'être
+    /// relue (la page doit alors la recevoir de nouveau).
+    pub fn relire_abonnements(&mut self) -> bool {
+        if !self.abonnements.relire(&mut self.fichiers) {
+            return false;
+        }
+        self.ecrire_etat();
+        true
+    }
+
     /// La vérification des rappels (au démarrage, puis régulièrement) : une bulle mise en attente s'il y a des rappels
     /// dus depuis la dernière ; des dates avancées (renouvellement automatique) : la liste est enregistrée et la carte
     /// de Mindset réécrite. Une liste en lecture seule (version plus récente de Paymind) n'avance pas sur le disque :

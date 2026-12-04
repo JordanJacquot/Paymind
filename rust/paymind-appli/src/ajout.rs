@@ -208,7 +208,16 @@ pub fn nouvel_abonnement(ajout: &Ajout, liste: &[Abonnement], aujourdhui: Date) 
 /// Ajoute l'abonnement à la liste et l'enregistre (abonnements.json, l'ancienne version dans « .bak »), puis met à
 /// jour la carte de Mindset (etat.json). Pas enregistré : la liste revient comme avant, et le refus est un texte
 /// simple pour la bulle de l'écran.
+///
+/// Une liste lue de sa copie de secours (abonnements.json gardé par un autre programme au démarrage) est d'abord
+/// relue s'il est libre : l'ajout est alors refusé, pour que la personne le refasse sur sa vraie liste.
+///
+/// Le journal ne garde que l'identifiant et le modèle de la liste toute prête : ni le nom, ni le prix (la personne
+/// peut envoyer son journal pour de l'aide).
 pub fn ajouter(d: &mut Donnees, ajout: &Ajout, aujourdhui: Date) -> Result<Abonnement, String> {
+    if d.relire_abonnements() {
+        return Err(crate::fiche::LISTE_RELUE.into());
+    }
     if d.abonnements.plus_recente() {
         return Err(crate::fiche::LISTE_PLUS_RECENTE.into());
     }
@@ -216,17 +225,10 @@ pub fn ajouter(d: &mut Donnees, ajout: &Ajout, aujourdhui: Date) -> Result<Abonn
     d.abonnements.liste.push(a.clone());
     if let Err(e) = d.abonnements.sauver(&mut d.fichiers) {
         d.abonnements.liste.pop();
-        d.journal().ecrire(&format!("Ajout de {} refusé ({e})", a.nom));
+        d.journal().ecrire(&format!("Ajout de {} refusé ({e})", a.id));
         return Err("Paymind n'a pas pu enregistrer ta liste. Réessaie dans un moment.".into());
     }
-    d.journal().ecrire(&format!(
-        "Ajouté : {} ({}, {} {}, prochain paiement le {})",
-        a.nom,
-        a.catalogue.as_deref().unwrap_or("à moi"),
-        euros_court(a.prix).replace('\u{a0}', " "),
-        a.rythme.par_texte(),
-        a.date.iso()
-    ));
+    d.journal().ecrire(&format!("Ajouté : {} ({})", a.id, a.catalogue.as_deref().unwrap_or("à moi")));
     d.ecrire_etat();
     Ok(a)
 }
@@ -240,7 +242,7 @@ pub fn message_ajoute(a: &Abonnement) -> String {
 mod tests {
     use super::*;
     use paymind_donnees::{Moment, horloge_figee};
-    use paymind_moteur::{bilan, par_mois};
+    use paymind_moteur::bilan;
     use std::path::PathBuf;
 
     fn d(a: i32, m: u32, j: u32) -> Date {
@@ -299,10 +301,10 @@ mod tests {
         let etat = e.lire("etat.json");
         assert!(etat.contains("7,99\u{a0}€ par mois"), "{etat}");
         assert!(etat.contains("1 abonnement"), "{etat}");
-        assert!(
-            e.lire("journal.txt")
-                .contains("Ajouté : Netflix (netflix, 7,99 € par mois, prochain paiement le 2026-12-15)")
-        );
+        // Le journal : l'identifiant et le modèle, ni le nom ni le prix
+        let journal = e.lire("journal.txt");
+        assert!(journal.contains("Ajouté : a1 (netflix)"), "{journal}");
+        assert!(!journal.contains("Netflix") && !journal.contains("7,99"), "{journal}");
         // La carte apparaît dans le portefeuille, et « Déjà là » dans la liste
         let p = crate::portefeuille::portefeuille(&dn.abonnements.liste, auj);
         assert_eq!(p["groupes"][0]["cartes"][0]["nom"], "Netflix");
@@ -320,7 +322,7 @@ mod tests {
         assert_eq!(bilan(&dn.abonnements.liste, auj).par_an, avant + 12 * 799);
         assert_eq!(vue(&dn.abonnements.liste)["groupes"][0]["elements"][0]["deja"], 2);
         assert!(e.lire("etat.json").contains("15,98\u{a0}€ par mois"));
-        assert_eq!(par_mois(bilan(&dn.abonnements.liste, auj).par_an), 1598);
+        assert_eq!(bilan(&dn.abonnements.liste, auj).par_mois, 1598);
     }
 
     #[test]
